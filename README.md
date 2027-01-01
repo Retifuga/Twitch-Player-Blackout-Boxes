@@ -1,10 +1,10 @@
-<img width="640" height="360" alt="preview" src="https://github.com/user-attachments/assets/c1636614-1617-4cb1-8fdd-0a4e7f9b92ed" /><img width="127" height="180" alt="tools" src="https://github.com/user-attachments/assets/95dc30e9-7e11-4d31-9b9a-e024ce27bfc6" />
-
-
+<img width="640" height="360" alt="preview" src="https://github.com/user-attachments/assets/c1636614-1617-4cb1-8fdd-0a4e7f9b92ed" />
 
 # Twitch Player Blackout Boxes
 
 A userscript for Twitch that lets viewers place draggable, 8-way resizable 100% opaque `#000000` blackout boxes directly over the video player. Ideal for tuning out visual noise, block bright banners, sponsorships, or distracting overlays.
+
+<img alt="menu" src="https://github.com/user-attachments/assets/95dc30e9-7e11-4d31-9b9a-e024ce27bfc6" />
 
 ## Features
 

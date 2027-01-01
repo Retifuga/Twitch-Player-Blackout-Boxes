@@ -41,4 +41,4 @@ A userscript for Twitch that lets users place draggable, 8-way resizable 100% op
 
 ## Credits
 
-Author: Retifuga (developed with assistance from Google Gemini)
+Created by Retifuga with assistance from Google Gemini

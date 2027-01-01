@@ -166,34 +166,55 @@
         return { playerContainer, video };
     }
 
-    // Calculate the exact rendered video rectangle inside the stage (using fractional getBoundingClientRect dimensions)
+    // Calculate the exact rendered video rectangle inside the stage using the <video> element's true rect
     function getVideoBoxInStage(stage, video) {
         const stageRect = stage.getBoundingClientRect();
         const stageW = stageRect.width || stage.clientWidth;
         const stageH = stageRect.height || stage.clientHeight;
 
-        if (!video || !video.videoWidth || !video.videoHeight || stageW === 0 || stageH === 0) {
+        if (!video) {
             return { x: 0, y: 0, width: stageW, height: stageH };
         }
 
-        const videoRatio = video.videoWidth / video.videoHeight;
-        const stageRatio = stageW / stageH;
+        const vidRect = video.getBoundingClientRect();
+        const vidW = vidRect.width;
+        const vidH = vidRect.height;
 
-        let activeWidth, activeHeight, offsetX, offsetY;
-
-        if (stageRatio > videoRatio) {
-            activeHeight = stageH;
-            activeWidth = activeHeight * videoRatio;
-            offsetX = (stageW - activeWidth) / 2;
-            offsetY = 0;
-        } else {
-            activeWidth = stageW;
-            activeHeight = activeWidth / videoRatio;
-            offsetX = 0;
-            offsetY = (stageH - activeHeight) / 2;
+        if (vidW === 0 || vidH === 0) {
+            return { x: 0, y: 0, width: stageW, height: stageH };
         }
 
-        return { x: offsetX, y: offsetY, width: activeWidth, height: activeHeight };
+        // Offset of the <video> element itself inside the stage container
+        const baseOffsetX = vidRect.left - stageRect.left;
+        const baseOffsetY = vidRect.top - stageRect.top;
+
+        if (!video.videoWidth || !video.videoHeight) {
+            return { x: baseOffsetX, y: baseOffsetY, width: vidW, height: vidH };
+        }
+
+        const videoRatio = video.videoWidth / video.videoHeight;
+        const boxRatio = vidW / vidH;
+
+        let activeWidth, activeHeight, letterboxX, letterboxY;
+
+        if (boxRatio > videoRatio) {
+            activeHeight = vidH;
+            activeWidth = activeHeight * videoRatio;
+            letterboxX = (vidW - activeWidth) / 2;
+            letterboxY = 0;
+        } else {
+            activeWidth = vidW;
+            activeHeight = activeWidth / videoRatio;
+            letterboxX = 0;
+            letterboxY = (vidH - activeHeight) / 2;
+        }
+
+        return {
+            x: baseOffsetX + letterboxX,
+            y: baseOffsetY + letterboxY,
+            width: activeWidth,
+            height: activeHeight
+        };
     }
 
     // Select or deselect a blocker window for arrow-key nudging
@@ -302,6 +323,14 @@
             [data-a-target="player-overlay-click-handler"] {
                 z-index: 1 !important;
             }
+            /* Prevent clicking on video ads from opening new tabs/windows */
+            [data-a-target="player-ad-overlay"],
+            [data-test-selector="ad-banner-default-text"],
+            .video-player__ad-overlay,
+            [data-a-target="video-player"] a[href*="amazon-adsystem"],
+            [data-a-target="video-player"] a[target="_blank"][rel*="noopener"] {
+                pointer-events: none !important;
+            }
             /* Lift Twitch's actual video extension overlay wrapper (2) above click-to-pause (1), below blocker boxes (4) */
             [class*="extensions-video-overlay"],
             [data-test-selector="extensions-video-overlay"],
@@ -319,31 +348,41 @@
             .player-controls,
             .player-controls__right-control-group,
             .player-controls__left-control-group,
+            [data-a-target="player-settings-menu"],
             [data-a-target="player-seekbar"],
             [data-test-selector="seekbar-interaction-area"],
+            [data-a-target="player-seekbar-preview"],
             .tw-player-controls-container,
+            .disclosure-tool,
+            [data-a-target="content-classification-warning-disclosure-overlay"],
             [aria-label="Chat Happening Now Overlay"],
             .happening-now-notification,
             .community-highlight__over-video-collapsed,
+            .community-highlight__over-video-expanded,
             .muted-segments-alert__scroll-wrapper,
             [data-test-selector="muted-segments-alert-overlay-presentation__scroll-wrapper"],
             .player-captions-container,
             [data-a-target="player-captions-container"],
             [data-a-target="content-classification-gate-overlay"],
             [data-test-selector="content-classification-gate-overlay"],
+            [data-a-target="player-overlay-content-gate"],
+            [data-test-selector="player-error-overlay"],
+            .content-overlay-gate,
             [data-a-target="video-ad-label"],
             [data-a-target="video-ad-countdown"],
             [data-a-target="player-clip-overlay"],
             [data-a-target="player-overlay-loading-spinner"] {
                 z-index: 20 !important;
             }
-            /* Always keep bottom player controls & seekbar reachable even when Cover Twitch Overlays is ON */
+            /* Always keep bottom player controls, seekbar, and settings menu reachable even when Cover Twitch Overlays is ON */
             [data-a-target="player-controls"],
             .player-controls,
             .player-controls__right-control-group,
             .player-controls__left-control-group,
+            [data-a-target="player-settings-menu"],
             [data-a-target="player-seekbar"],
             [data-test-selector="seekbar-interaction-area"],
+            [data-a-target="player-seekbar-preview"],
             .tw-player-controls-container {
                 z-index: 30 !important;
             }
@@ -1922,16 +1961,19 @@
         closeBoxContextMenu();
         closePlayerQuickMenu();
         closeCustomModal();
-        let frames = 0;
-        function step() {
+        const startTime = performance.now();
+        function step(now) {
             if (!isUserInteracting) {
                 repositionAllBoxes();
             }
-            if (++frames < 30) {
+            if (now - startTime < 800) {
                 requestAnimationFrame(step);
             }
         }
         requestAnimationFrame(step);
+        setTimeout(() => {
+            if (!isUserInteracting) repositionAllBoxes();
+        }, 1000);
     }
 
     function syncPlayerAndChannel() {

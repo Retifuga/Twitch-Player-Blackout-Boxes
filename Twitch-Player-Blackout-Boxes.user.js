@@ -1485,14 +1485,27 @@
 
         store.presets.splice(targetIdx, 1);
 
-        if (store.presets.length === 0 || wasActive) {
+        // If the only remaining preset is the auto-created "none" preset, remove it too
+        const autoRemovedNone =
+            removedName.toLowerCase() !== 'none' &&
+            store.presets.length === 1 &&
+            store.presets[0].name.toLowerCase() === 'none';
+
+        if (autoRemovedNone) {
+            store.presets = [];
+            store.activeIndex = -1;
+        } else if (store.presets.length === 0 || wasActive) {
             store.activeIndex = -1;
         } else if (targetIdx < store.activeIndex) {
             store.activeIndex -= 1;
         }
 
         setChannelPresetStore(channel, store);
-        showToast(`Deleted preset "${removedName}"`);
+        showToast(
+            autoRemovedNone
+                ? `Deleted preset "${removedName}" (and empty "none" preset)`
+                : `Deleted preset "${removedName}"`
+        );
     }
 
     function cycleChannelPreset() {
@@ -1573,7 +1586,7 @@
         box.dataset.vWidth = savedData ? savedData.width : 20;
         box.dataset.vHeight = savedData ? savedData.height : 15;
 
-        const defaultTooltip = 'Click to select (Arrow keys nudge 1px) • Drag center to move • Drag edge/corner to resize (Alt bypasses snap) • Right-click to delete';
+        const defaultTooltip = 'Click to select (Arrow keys nudge 1px, D or Esc to deselect) • Drag center to move • Drag edge/corner to resize (Alt bypasses snap) • Right-click to delete';
         box.dataset.savedTitle = defaultTooltip;
         if (!isWindowsLocked) {
             box.title = defaultTooltip;
@@ -1894,6 +1907,17 @@
         );
         if (isEditable) return;
 
+        // Press 'D' to deselect the currently selected blocker box
+        if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+            if (selectedBox && selectedBox.isConnected) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                selectBlockerBox(null);
+                return;
+            }
+        }
+		
         // Arrow keys nudge selected box 1px at a time (intercepted before Twitch seekbar/volume shortcuts)
         if (!isWindowsLocked && selectedBox && selectedBox.isConnected && !e.ctrlKey && !e.altKey && !e.metaKey) {
             let dx = 0;
@@ -2009,9 +2033,13 @@
             ensurePlayerControlButton();
             const stage = getVideoStage(playerContainer, video);
             if (video !== observedVideo) {
-                if (observedVideo) playerResizeObserver.unobserve(observedVideo);
+                if (observedVideo) {
+                    playerResizeObserver.unobserve(observedVideo);
+                    observedVideo.removeEventListener('resize', repositionAllBoxes);
+                }
                 observedVideo = video;
                 playerResizeObserver.observe(video);
+                video.addEventListener('resize', repositionAllBoxes);
             }
             if (stage && stage !== observedStage) {
                 if (observedStage) playerResizeObserver.unobserve(observedStage);
@@ -2119,9 +2147,10 @@
     }
 
     function resetFullscreenCursorTimer() {
-        showFullscreenCursor();
         const fsEl = document.fullscreenElement || document.mozFullScreenElement || document.webkitFullscreenElement;
         if (!fsEl) return;
+
+        showFullscreenCursor();
 
         cursorHideTimer = setTimeout(() => {
             const activeFs = document.fullscreenElement || document.mozFullScreenElement || document.webkitFullscreenElement;

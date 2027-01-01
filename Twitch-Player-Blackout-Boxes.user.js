@@ -344,15 +344,6 @@
             .top-bar,
             .stream-info-card,
             [data-a-target="stream-info-card-component"],
-            [data-a-target="player-controls"],
-            .player-controls,
-            .player-controls__right-control-group,
-            .player-controls__left-control-group,
-            [data-a-target="player-settings-menu"],
-            [data-a-target="player-seekbar"],
-            [data-test-selector="seekbar-interaction-area"],
-            [data-a-target="player-seekbar-preview"],
-            .tw-player-controls-container,
             .disclosure-tool,
             [data-a-target="content-classification-warning-disclosure-overlay"],
             [aria-label="Chat Happening Now Overlay"],
@@ -374,7 +365,9 @@
             [data-a-target="player-overlay-loading-spinner"] {
                 z-index: 20 !important;
             }
-            /* Always keep bottom player controls, seekbar, and settings menu reachable even when Cover Twitch Overlays is ON */
+            /* Always keep bottom player controls, seekbar, and settings menu on top of boxes */
+            [data-a-target="player-overlay-background"],
+            .player-overlay-background,
             [data-a-target="player-controls"],
             .player-controls,
             .player-controls__right-control-group,
@@ -385,6 +378,27 @@
             [data-a-target="player-seekbar-preview"],
             .tw-player-controls-container {
                 z-index: 30 !important;
+            }
+            /* Let clicks pass through empty gaps in the control bar/overlay to boxes underneath */
+            [data-a-target="player-overlay-background"],
+            .player-overlay-background,
+            [data-a-target="player-controls"],
+            .player-controls,
+            .tw-player-controls-container {
+                pointer-events: none !important;
+            }
+            /* Keep all actual control bar buttons, sliders, menus, and seekbar clickable */
+            .player-controls button,
+            .player-controls a,
+            .player-controls input,
+            .player-controls [role="button"],
+            .player-controls [role="slider"],
+            .player-controls__left-control-group,
+            .player-controls__right-control-group,
+            [data-a-target="player-settings-menu"],
+            [data-a-target="player-seekbar"],
+            [data-test-selector="seekbar-interaction-area"] {
+                pointer-events: auto !important;
             }
             #twitch-blocker-player-btn {
                 display: inline-flex;

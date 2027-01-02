@@ -341,7 +341,7 @@
             iframe[src*="ext-twitch.tv"] {
                 pointer-events: auto !important;
             }
-            .top-bar,
+            [data-a-target="video-player"] .top-bar,
             .stream-info-card,
             [data-a-target="stream-info-card-component"],
             .disclosure-tool,
@@ -409,17 +409,21 @@
                 background: transparent;
                 border: none;
                 border-radius: 4px;
-                color: #ffffff;
+                color: var(--color-fill-button-icon, #efeff1);
                 cursor: pointer;
                 padding: 0;
                 margin: 0 2px;
                 transition: background-color 0.15s ease, color 0.15s ease;
             }
             #twitch-blocker-player-btn:hover {
-                background-color: rgba(255, 255, 255, 0.15);
+                background-color: var(--color-background-button-text-hover, rgba(255, 255, 255, 0.13));
+                color: #ffffff;
             }
             #twitch-blocker-player-btn.has-active-boxes {
                 color: #a970ff;
+            }
+            #twitch-blocker-player-btn.has-active-boxes:hover {
+                color: #bf94ff;
             }
         `;
         document.head.appendChild(style);
@@ -639,16 +643,13 @@
 
         const actions = [
             { label: 'Create Blocking Window', shortcut: '', action: () => createBlockerBox() },
-            { label: 'Lock Windows', toggleState: isWindowsLocked, action: () => toggleWindowsLock() },
-            { label: 'Cover Twitch Overlays', toggleState: isCoverOverlaysEnabled, action: () => toggleCoverOverlays() },
+            { label: 'Lock Windows', getToggleState: () => isWindowsLocked, action: () => toggleWindowsLock() },
+            { label: 'Cover Twitch Overlays', getToggleState: () => isCoverOverlaysEnabled, action: () => toggleCoverOverlays() },
             { divider: true },
             { label: 'Save Layout as Preset...', shortcut: '', action: () => saveCurrentAsChannelPreset() },
             { label: 'Load Preset...', shortcut: '', action: () => loadChannelPreset() },
             { label: 'Cycle Next Preset', shortcut: '\\', action: () => cycleChannelPreset() },
             { label: 'Delete Preset...', shortcut: '', action: () => deleteChannelPreset() },
-            { divider: true },
-            { label: 'Export Presets (.json)...', shortcut: '', action: () => exportPresetsToJsonFile() },
-            { label: 'Import Presets (.json)...', shortcut: '', action: () => importPresetsFromJsonFile() },
             { divider: true },
             { label: 'Clear All Windows', shortcut: '', danger: true, action: () => clearCurrentChannelBoxes() }
         ];
@@ -687,18 +688,26 @@
             labelSpan.textContent = item.label;
             btn.appendChild(labelSpan);
 
-            if (typeof item.toggleState === 'boolean') {
-                const pill = document.createElement('span');
-                pill.textContent = item.toggleState ? 'ON' : 'OFF';
+            let pill = null;
+            const updatePill = (state) => {
+                if (!pill) return;
+                pill.textContent = state ? 'ON' : 'OFF';
+                Object.assign(pill.style, {
+                    backgroundColor: state ? '#9147ff' : '#26262c',
+                    color: state ? '#ffffff' : '#adadb8',
+                    border: state ? '1px solid #a970ff' : '1px solid #3a3a3d'
+                });
+            };
+
+            if (typeof item.getToggleState === 'function') {
+                pill = document.createElement('span');
                 Object.assign(pill.style, {
                     fontSize: '10.5px',
                     fontWeight: '700',
                     padding: '2px 6px',
-                    borderRadius: '10px',
-                    backgroundColor: item.toggleState ? '#9147ff' : '#26262c',
-                    color: item.toggleState ? '#ffffff' : '#adadb8',
-                    border: item.toggleState ? '1px solid #a970ff' : '1px solid #3a3a3d'
+                    borderRadius: '10px'
                 });
+                updatePill(item.getToggleState());
                 btn.appendChild(pill);
             } else if (item.shortcut) {
                 const kbd = document.createElement('kbd');
@@ -726,8 +735,13 @@
 
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                closePlayerQuickMenu();
-                item.action();
+                if (typeof item.getToggleState === 'function') {
+                    item.action();
+                    updatePill(item.getToggleState());
+                } else {
+                    closePlayerQuickMenu();
+                    item.action();
+                }
             });
 
             menu.appendChild(btn);
@@ -850,7 +864,34 @@
         }
     }
 
-    function openCustomModal({ title, message = '', inputDefault = null, items = null, confirmText = 'Confirm', cancelText = 'Cancel', danger = false }) {
+    function reorderChannelPresets(channel, fromIdx, toIdx) {
+        if (fromIdx === toIdx) return;
+        const store = getChannelPresetStore(channel);
+        if (
+            fromIdx < 0 || fromIdx >= store.presets.length ||
+            toIdx < 0 || toIdx >= store.presets.length
+        ) return;
+
+        const activePresetObj = store.activeIndex >= 0 ? store.presets[store.activeIndex] : null;
+        const [moved] = store.presets.splice(fromIdx, 1);
+        store.presets.splice(toIdx, 0, moved);
+
+        if (activePresetObj) {
+            store.activeIndex = store.presets.indexOf(activePresetObj);
+        }
+        setChannelPresetStore(channel, store);
+    }
+
+    function openCustomModal({
+        title,
+        message = '',
+        inputDefault = null,
+        items = null,
+        confirmText = 'Confirm',
+        cancelText = 'Cancel',
+        danger = false,
+        onReorder = null
+    }) {
         return new Promise((resolve) => {
             closeBoxContextMenu();
             closePlayerQuickMenu();
@@ -963,11 +1004,36 @@
                     paddingRight: '2px'
                 });
 
-                items.forEach((item) => {
-                    const itemBtn = document.createElement('button');
-                    itemBtn.type = 'button';
-                    itemBtn.textContent = item.label;
+                const canReorder = typeof onReorder === 'function' && items.length > 1;
+                const rowElements = [];
+
+                const refreshRowNumbers = () => {
+                    rowElements.forEach((row, idx) => {
+                        const textEl = row.querySelector('.preset-row-label');
+                        if (textEl) {
+                            textEl.textContent = textEl.textContent.replace(/^\d+\.\s*/, `${idx + 1}. `);
+                        }
+                        if (typeof row.dataset.numericValue !== 'undefined') {
+                            row.dataset.currentValue = String(idx);
+                        }
+                    });
+                };
+
+                items.forEach((item, initialIdx) => {
+                    const itemBtn = document.createElement('div');
+                    itemBtn.setAttribute('role', 'button');
+                    itemBtn.tabIndex = 0;
+                    if (typeof item.value === 'number') {
+                        itemBtn.dataset.numericValue = '1';
+                        itemBtn.dataset.currentValue = String(initialIdx);
+                    } else {
+                        itemBtn.dataset.currentValue = String(item.value);
+                    }
+
                     Object.assign(itemBtn.style, {
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
                         textAlign: 'left',
                         padding: '8px 10px',
                         borderRadius: '4px',
@@ -975,15 +1041,111 @@
                         backgroundColor: item.active ? 'rgba(145, 71, 255, 0.18)' : '#0e0e10',
                         color: '#efeff1',
                         fontSize: '13px',
-                        cursor: 'pointer'
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                        transition: 'background-color 0.12s ease, transform 0.1s ease'
                     });
+
+                    if (canReorder) {
+                        const grip = document.createElement('span');
+                        grip.textContent = '⋮⋮';
+                        grip.title = 'Drag to reorder';
+                        Object.assign(grip.style, {
+                            color: '#848494',
+                            fontSize: '13px',
+                            lineHeight: '1',
+                            cursor: 'grab',
+                            padding: '0 2px',
+                            flexShrink: '0'
+                        });
+                        itemBtn.appendChild(grip);
+                    }
+
+                    const labelSpan = document.createElement('span');
+                    labelSpan.className = 'preset-row-label';
+                    labelSpan.textContent = item.label;
+                    labelSpan.style.flex = '1';
+                    itemBtn.appendChild(labelSpan);
+
+                    let wasDragged = false;
+
                     itemBtn.addEventListener('mouseenter', () => {
-                        itemBtn.style.backgroundColor = danger ? 'rgba(235, 4, 0, 0.25)' : 'rgba(145, 71, 255, 0.28)';
+                        itemBtn.style.backgroundColor = danger
+                            ? 'rgba(235, 4, 0, 0.25)'
+                            : 'rgba(145, 71, 255, 0.28)';
                     });
                     itemBtn.addEventListener('mouseleave', () => {
-                        itemBtn.style.backgroundColor = item.active ? 'rgba(145, 71, 255, 0.18)' : '#0e0e10';
+                        itemBtn.style.backgroundColor = item.active
+                            ? 'rgba(145, 71, 255, 0.18)'
+                            : '#0e0e10';
                     });
-                    itemBtn.addEventListener('click', () => cleanupAndResolve(item.value));
+
+                    if (canReorder) {
+                        itemBtn.addEventListener('mousedown', (e) => {
+                            if (e.button !== 0) return;
+                            const startY = e.clientY;
+                            let dragging = false;
+                            let startIdx = rowElements.indexOf(itemBtn);
+
+                            const onMove = (moveEvt) => {
+                                if (!dragging && Math.abs(moveEvt.clientY - startY) > 5) {
+                                    dragging = true;
+                                    wasDragged = true;
+                                    itemBtn.style.opacity = '0.75';
+                                    itemBtn.style.outline = '1px dashed #9147ff';
+                                }
+                                if (!dragging) return;
+
+                                const currentIdx = rowElements.indexOf(itemBtn);
+                                for (let i = 0; i < rowElements.length; i++) {
+                                    if (i === currentIdx) continue;
+                                    const rect = rowElements[i].getBoundingClientRect();
+                                    const midY = rect.top + rect.height / 2;
+                                    if (moveEvt.clientY < midY && i < currentIdx) {
+                                        listEl.insertBefore(itemBtn, rowElements[i]);
+                                        rowElements.splice(currentIdx, 1);
+                                        rowElements.splice(i, 0, itemBtn);
+                                        refreshRowNumbers();
+                                        break;
+                                    } else if (moveEvt.clientY > midY && i > currentIdx) {
+                                        listEl.insertBefore(itemBtn, rowElements[i].nextSibling);
+                                        rowElements.splice(currentIdx, 1);
+                                        rowElements.splice(i, 0, itemBtn);
+                                        refreshRowNumbers();
+                                        break;
+                                    }
+                                }
+                            };
+
+                            const onUp = () => {
+                                document.removeEventListener('mousemove', onMove, true);
+                                document.removeEventListener('mouseup', onUp, true);
+                                itemBtn.style.opacity = '1';
+                                itemBtn.style.outline = 'none';
+
+                                if (dragging) {
+                                    const endIdx = rowElements.indexOf(itemBtn);
+                                    if (startIdx !== -1 && endIdx !== -1 && startIdx !== endIdx) {
+                                        onReorder(startIdx, endIdx);
+                                    }
+                                    setTimeout(() => { wasDragged = false; }, 0);
+                                }
+                            };
+
+                            document.addEventListener('mousemove', onMove, true);
+                            document.addEventListener('mouseup', onUp, true);
+                        });
+                    }
+
+                    itemBtn.addEventListener('click', () => {
+                        if (wasDragged) return;
+                        const finalVal = typeof item.value === 'number'
+                            ? Number(itemBtn.dataset.currentValue)
+                            : item.value;
+                        cleanupAndResolve(finalVal);
+                    });
+
+                    rowElements.push(itemBtn);
                     listEl.appendChild(itemBtn);
                 });
 
@@ -1193,6 +1355,10 @@
         if (!channel) return;
 
         const boxes = getCurrentBoxesData();
+        if (boxes.length === 0) {
+            localStorage.removeItem(STORAGE_PREFIX + channel);
+            return;
+        }
         localStorage.setItem(STORAGE_PREFIX + channel, JSON.stringify(boxes));
     }
 
@@ -1215,10 +1381,23 @@
 
     function setChannelPresetStore(channel, store) {
         if (!channel) return;
+        if (!store || !Array.isArray(store.presets) || store.presets.length === 0) {
+            localStorage.removeItem(PRESETS_STORAGE_PREFIX + channel);
+            return;
+        }
         localStorage.setItem(PRESETS_STORAGE_PREFIX + channel, JSON.stringify(store));
     }
 
-    // --- JSON FILE EXPORT & IMPORT FOR CROSS-BROWSER / PC MIGRATION ---
+    // --- JSON FILE EXPORT & IMPORT (Option 1: Named Presets Only) ---
+    function formatExportJson(payload) {
+        return JSON.stringify(payload, (key, value) => {
+            if (key === 'presets' && Array.isArray(value)) {
+                return value.map(p => `__PRESET_LINE__${JSON.stringify(p)}__PRESET_LINE__`);
+            }
+            return value;
+        }, 2).replace(/"__PRESET_LINE__(.*?)__PRESET_LINE__"/g, (_, inner) => JSON.parse(`"${inner}"`));
+    }
+
     function exportPresetsToJsonFile() {
         const entries = {};
         let channelCount = 0;
@@ -1228,30 +1407,45 @@
             if (!key) continue;
             if (
                 key.startsWith(PRESETS_STORAGE_PREFIX) ||
-                key.startsWith(STORAGE_PREFIX) ||
                 key === LOCK_STORAGE_KEY ||
                 key === COVER_OVERLAYS_STORAGE_KEY
             ) {
-                entries[key] = localStorage.getItem(key);
+                let parsedVal = localStorage.getItem(key);
+                while (typeof parsedVal === 'string') {
+                    try {
+                        const next = JSON.parse(parsedVal);
+                        if (next === parsedVal) break;
+                        parsedVal = next;
+                    } catch (_) {
+                        break;
+                    }
+                }
+
                 if (key.startsWith(PRESETS_STORAGE_PREFIX)) {
+                    if (!parsedVal || !Array.isArray(parsedVal.presets) || parsedVal.presets.length === 0) {
+                        localStorage.removeItem(key);
+                        continue;
+                    }
                     channelCount += 1;
                 }
+
+                entries[key] = parsedVal;
             }
         }
 
         if (Object.keys(entries).length === 0) {
-            showToast('No saved presets or layouts found to export');
+            showToast('No saved presets found to export');
             return;
         }
 
         const payload = {
-            app: 'Twitch Stream Blocker Overlays',
-            version: '7.13',
+            app: 'Twitch Player Blackout Boxes',
+            version: '1.0',
             exportedAt: new Date().toISOString(),
             data: entries
         };
 
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const blob = new Blob([formatExportJson(payload)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const dateStamp = new Date().toISOString().slice(0, 10);
 
@@ -1267,78 +1461,225 @@
         showToast(`Exported presets for ${channelCount} channel${channelCount === 1 ? '' : 's'}`);
     }
 
-    function importPresetsFromJsonFile() {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.json,application/json';
-        input.style.display = 'none';
+    function processImportedJsonText(jsonText) {
+        try {
+            const parsed = JSON.parse(String(jsonText || ''));
+            const rawMap = (parsed && typeof parsed.data === 'object' && parsed.data !== null)
+                ? parsed.data
+                : parsed;
 
-        input.addEventListener('change', () => {
-            const file = input.files && input.files[0];
-            input.remove();
-            if (!file) return;
+            if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+                showToast('Invalid preset backup file');
+                return;
+            }
 
-            const reader = new FileReader();
-            reader.onload = () => {
-                try {
-                    const parsed = JSON.parse(String(reader.result || ''));
-                    const rawMap = (parsed && typeof parsed.data === 'object' && parsed.data !== null)
-                        ? parsed.data
-                        : parsed;
+            let importedKeys = 0;
+            let importedChannels = 0;
 
-                    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
-                        showToast('Invalid preset backup file');
-                        return;
-                    }
+            for (const [rawKey, val] of Object.entries(rawMap)) {
+                if (typeof rawKey !== 'string') continue;
 
-                    let importedKeys = 0;
-                    let importedChannels = 0;
+                const key = rawKey.replace(/^(yt|youtube|kick)_blocker_/i, 'twitch_blocker_');
 
-                    for (const [key, val] of Object.entries(rawMap)) {
+                if (
+                    key.startsWith(PRESETS_STORAGE_PREFIX) ||
+                    key.startsWith(STORAGE_PREFIX) ||
+                    key === LOCK_STORAGE_KEY ||
+                    key === COVER_OVERLAYS_STORAGE_KEY
+                ) {
+                    const serialized = typeof val === 'string' ? val : JSON.stringify(val);
+                    localStorage.setItem(key, serialized);
+                    importedKeys += 1;
+
+                    if (key.startsWith(PRESETS_STORAGE_PREFIX)) {
+                        importedChannels += 1;
+                        const channelId = key.slice(PRESETS_STORAGE_PREFIX.length);
+                        const storeObj = typeof val === 'string' ? JSON.parse(val) : val;
                         if (
-                            typeof key === 'string' &&
-                            (key.startsWith(PRESETS_STORAGE_PREFIX) ||
-                             key.startsWith(STORAGE_PREFIX) ||
-                             key === LOCK_STORAGE_KEY ||
-                             key === COVER_OVERLAYS_STORAGE_KEY)
+                            storeObj &&
+                            Array.isArray(storeObj.presets) &&
+                            typeof storeObj.activeIndex === 'number' &&
+                            storeObj.presets[storeObj.activeIndex] &&
+                            Array.isArray(storeObj.presets[storeObj.activeIndex].boxes)
                         ) {
-                            const serialized = typeof val === 'string' ? val : JSON.stringify(val);
-                            localStorage.setItem(key, serialized);
-                            importedKeys += 1;
-                            if (key.startsWith(PRESETS_STORAGE_PREFIX)) {
-                                importedChannels += 1;
+                            const activeBoxes = storeObj.presets[storeObj.activeIndex].boxes;
+                            if (activeBoxes.length > 0) {
+                                localStorage.setItem(STORAGE_PREFIX + channelId, JSON.stringify(activeBoxes));
+                            } else {
+                                localStorage.removeItem(STORAGE_PREFIX + channelId);
                             }
                         }
                     }
-
-                    if (importedKeys === 0) {
-                        showToast('No valid blocker presets found in file');
-                        return;
-                    }
-
-                    isWindowsLocked = localStorage.getItem(LOCK_STORAGE_KEY) === 'true';
-                    isCoverOverlaysEnabled = localStorage.getItem(COVER_OVERLAYS_STORAGE_KEY) === 'true';
-                    applyWindowsLockState(false);
-                    applyCoverOverlaysState(false);
-
-                    if (getChannelName() && getActivePlayerAndVideo().playerContainer) {
-                        loadBoxesForChannel();
-                    }
-
-                    showToast(`Imported presets for ${importedChannels} channel${importedChannels === 1 ? '' : 's'}`);
-                } catch (err) {
-                    console.error('Twitch Blocker: Failed to import JSON backup', err);
-                    showToast('Failed to read JSON file');
                 }
+            }
+
+            if (importedKeys === 0) {
+                showToast('No valid blocker presets found in file');
+                return;
+            }
+
+            isWindowsLocked = localStorage.getItem(LOCK_STORAGE_KEY) === 'true';
+            isCoverOverlaysEnabled = localStorage.getItem(COVER_OVERLAYS_STORAGE_KEY) === 'true';
+            applyWindowsLockState(false);
+            applyCoverOverlaysState(false);
+
+            if (getChannelName() && getActivePlayerAndVideo().playerContainer) {
+                loadBoxesForChannel();
+            }
+
+            showToast(`Imported presets for ${importedChannels} channel${importedChannels === 1 ? '' : 's'}`);
+        } catch (err) {
+            console.error('Twitch Blocker: Failed to import JSON backup', err);
+            showToast('Failed to read JSON file');
+        }
+    }
+
+    function importPresetsFromJsonFile() {
+        closeBoxContextMenu();
+        closePlayerQuickMenu();
+        closeCustomModal();
+
+        const root = getOverlayRoot();
+        if (!root) return;
+
+        const isBody = root === document.body;
+        const backdrop = document.createElement('div');
+        backdrop.id = 'twitch-blocker-modal-backdrop';
+        Object.assign(backdrop.style, {
+            position: isBody ? 'fixed' : 'absolute',
+            inset: '0',
+            backgroundColor: 'rgba(0, 0, 0, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: '2147483647',
+            fontFamily: 'Inter, Roobert, Helvetica Neue, Helvetica, Arial, sans-serif'
+        });
+
+        const dialog = document.createElement('div');
+        Object.assign(dialog.style, {
+            backgroundColor: '#18181b',
+            color: '#efeff1',
+            border: '1px solid #3a3a3d',
+            borderRadius: '8px',
+            padding: '18px 20px',
+            width: '360px',
+            maxWidth: '90vw',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.75)',
+            boxSizing: 'border-box'
+        });
+
+        const titleEl = document.createElement('div');
+        titleEl.textContent = 'Import Presets (.json)';
+        Object.assign(titleEl.style, {
+            fontSize: '15px',
+            fontWeight: '700',
+            marginBottom: '8px',
+            color: '#ffffff'
+        });
+
+        const msgEl = document.createElement('div');
+        msgEl.textContent = 'Select a backup .json file or drag and drop it below:';
+        Object.assign(msgEl.style, {
+            fontSize: '12.5px',
+            color: '#adadb8',
+            marginBottom: '12px'
+        });
+
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = '.json,application/json';
+        Object.assign(fileInput.style, {
+            width: '100%',
+            padding: '10px',
+            fontSize: '12.5px',
+            backgroundColor: '#0e0e10',
+            color: '#efeff1',
+            border: '1px dashed #9147ff',
+            borderRadius: '6px',
+            boxSizing: 'border-box',
+            marginBottom: '14px',
+            cursor: 'pointer'
+        });
+
+        const cleanup = () => {
+            if (activeModalClose === cleanup) activeModalClose = null;
+            document.removeEventListener('keydown', onKeyDown, true);
+            backdrop.remove();
+        };
+        activeModalClose = cleanup;
+
+        const handleFile = (file) => {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                cleanup();
+                processImportedJsonText(reader.result);
             };
             reader.onerror = () => {
+                cleanup();
                 showToast('Error reading selected file');
             };
             reader.readAsText(file);
+        };
+
+        fileInput.addEventListener('change', () => {
+            handleFile(fileInput.files && fileInput.files[0]);
         });
 
-        document.body.appendChild(input);
-        input.click();
+        dialog.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            fileInput.style.backgroundColor = 'rgba(145, 71, 255, 0.16)';
+        });
+        dialog.addEventListener('dragleave', () => {
+            fileInput.style.backgroundColor = '#0e0e10';
+        });
+        dialog.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+            handleFile(file);
+        });
+
+        const btnRow = document.createElement('div');
+        Object.assign(btnRow.style, {
+            display: 'flex',
+            justifyContent: 'flex-end'
+        });
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = 'Cancel';
+        Object.assign(cancelBtn.style, {
+            padding: '6px 12px',
+            fontSize: '12.5px',
+            fontWeight: '600',
+            backgroundColor: '#2f2f35',
+            color: '#efeff1',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: 'pointer'
+        });
+        cancelBtn.addEventListener('click', cleanup);
+
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                cleanup();
+            }
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        backdrop.addEventListener('mousedown', (e) => {
+            if (e.target === backdrop) cleanup();
+        });
+
+        btnRow.appendChild(cancelBtn);
+        dialog.appendChild(titleEl);
+        dialog.appendChild(msgEl);
+        dialog.appendChild(fileInput);
+        dialog.appendChild(btnRow);
+        backdrop.appendChild(dialog);
+        root.appendChild(backdrop);
     }
 
     function applyBoxesList(boxesList) {
@@ -1386,7 +1727,8 @@
             message: subtext,
             inputDefault: defaultName,
             items,
-            confirmText: 'Save Preset'
+            confirmText: 'Save Preset',
+            onReorder: (fromIdx, toIdx) => reorderChannelPresets(channel, fromIdx, toIdx)
         });
 
         if (!name || !name.trim()) return;
@@ -1439,7 +1781,8 @@
             message: 'Select a preset to apply:',
             items,
             confirmText: null,
-            cancelText: 'Close'
+            cancelText: 'Close',
+            onReorder: (fromIdx, toIdx) => reorderChannelPresets(channel, fromIdx, toIdx)
         });
 
         if (targetIdx === null || typeof targetIdx !== 'number') return;
@@ -1475,7 +1818,8 @@
             items,
             confirmText: null,
             cancelText: 'Cancel',
-            danger: true
+            danger: true,
+            onReorder: (fromIdx, toIdx) => reorderChannelPresets(channel, fromIdx, toIdx)
         });
 
         if (targetIdx === null || typeof targetIdx !== 'number') return;
@@ -2211,9 +2555,11 @@
     }
 
     // Register Tampermonkey / userscript manager menu command
-    if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Create Blocking Window', () => createBlockerBox());
-    }
+	if (typeof GM_registerMenuCommand === 'function') {
+		GM_registerMenuCommand('Create Blocking Window', () => createBlockerBox());
+		GM_registerMenuCommand('Export Presets (.json)...', () => exportPresetsToJsonFile());
+		GM_registerMenuCommand('Import Presets (.json)...', () => importPresetsFromJsonFile());
+	}
 
     // Initial run
     scheduleSync();
